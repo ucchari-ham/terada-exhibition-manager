@@ -135,7 +135,7 @@ function initCloud(){
     if(!cloudReady){db={...blank(),...readDrafts()};cloudReady=true;$('authGate').hidden=true;$('appMain').hidden=false;$('appMain').inert=false;page='ホーム';refresh();status('同期済み');handleScanRoute()}
     else{refresh();status($('dlg').open?'同期済み（編集中の更新は閉じた後に反映）':'同期済み')}
    },()=>{if(seq===session){stopRecords?.();stopRecords=null;gate('共有データにアクセスできません。Firestoreのルールを確認してください。',user)}});
-  },()=>{if(seq===session)gate('社員権限を確認できません。管理者へ連絡してください。',user)});
+  },()=>{if(seq===session){stopRecords?.();stopRecords=null;gate('社員権限を確認できません。管理者へ連絡してください。',user)}});
  });
 }
 initCloud();
