@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function member() {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true;
+    }
+    function validRecord(id) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['kind','data','deleted','rev','createdBy','createdAt','updatedBy','updatedAt','auditId']) &&
+        d.kind in ['events','customers','engagements'] &&
+        d.data is map && !('photo' in d.data) &&
+        d.deleted is bool && d.rev is int && d.rev > 0 &&
+        d.updatedBy == request.auth.uid && d.updatedAt == request.time &&
+        d.auditId is string && d.auditId.size() <= 40 &&
+        (d.deleted ? d.data.size() == 0 :
+          (d.kind == 'events' ? d.data.keys().hasOnly(['name']) && d.data.name is string :
+            d.data.id is string && d.data.company is string && d.data.companyId is string)) &&
+        getAfter(/databases/$(database)/documents/audit/$(d.auditId)).data.actor == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/audit/$(d.auditId)).data.at == request.time &&
+        getAfter(/databases/$(database)/documents/audit/$(d.auditId)).data.changes[id] == d.rev;
+    }
+    match /members/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+    match /records/{id} {
+      allow read: if member();
+      allow create: if member() && validRecord(id) &&
+        request.resource.data.rev == 1 && request.resource.data.deleted == false &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+      allow update: if member() && validRecord(id) &&
+        resource.data.deleted == false &&
+        request.resource.data.kind == resource.data.kind &&
+        request.resource.data.rev == resource.data.rev + 1 &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+    match /audit/{id} {
+      allow read: if member();
+      allow create: if member() &&
+        request.resource.data.keys().hasOnly(['actor','at','changes']) &&
+        request.resource.data.actor == request.auth.uid &&
+        request.resource.data.at == request.time &&
+        request.resource.data.changes is map &&
+        request.resource.data.changes.size() > 0 &&
+        request.resource.data.changes.size() <= 200;
+      allow update, delete: if false;
+    }
+  }
+}
