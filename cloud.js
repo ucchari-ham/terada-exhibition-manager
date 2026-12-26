@@ -1,6 +1,7 @@
 'use strict';
 const firebaseConfig={apiKey:"AIzaSyDd5S1D7jwZLhOKjQNVY0JsBKN-NwMmDns",authDomain:"terada-exhibition-manager.firebaseapp.com",projectId:"terada-exhibition-manager",storageBucket:"terada-exhibition-manager.firebasestorage.app",messagingSenderId:"910726542375",appId:"1:910726542375:web:46868b43b100794a8a4a02"};
-const blank=()=>({events:[],customers:[],engagements:[],scans:[],batchCards:[],batchImports:[]});
+function validSharedPeriod(p){return !!p&&[p.startDate,p.endDate].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v)&&p.startDate<=p.endDate}
+const blank=()=>({events:[],eventPeriods:[],customers:[],engagements:[],scans:[],batchCards:[],batchImports:[]});
 const copy=x=>JSON.parse(JSON.stringify(x));
 const localDrafts=x=>({scans:x.scans||[],batchCards:x.batchCards||[],batchImports:x.batchImports||[]});
 const recordKey=(kind,id)=>kind+':'+encodeURIComponent(String(id));
@@ -8,7 +9,7 @@ function projectRecords(state){
  const m=new Map();
  for(const kind of ['events','customers','engagements']){
   for(const item of state[kind]||[]){
-   const data=kind==='events'?{name:item}:copy(item);
+   const data=kind==='events'?{name:item}:copy(item);if(kind==='events'&&Array.isArray(state.eventPeriods)){const p=state.eventPeriods.find(x=>x&&x.name===item);if(p&&validSharedPeriod(p)){data.startDate=p.startDate;data.endDate=p.endDate}}
    delete data.photo;
    const id=kind==='events'?item:data.id;
    if(typeof id!=='string'||!id||recordKey(kind,id).length>1400)throw Error('登録IDが不正または長すぎます。');
@@ -43,7 +44,7 @@ function refresh(){
  if(!cloudReady||window.cloudSaving||$('dlg').open)return;
  const drafts=localDrafts(db),fresh={...blank(),...drafts};
  for(const r of remoteMap.values())if(!r.deleted){
-  if(r.kind==='events')fresh.events.push(r.data.name);
+  if(r.kind==='events'){fresh.events.push(r.data.name);if(validSharedPeriod(r.data))fresh.eventPeriods.push({name:r.data.name,startDate:r.data.startDate,endDate:r.data.endDate})}
   else if(r.kind==='customers'||r.kind==='engagements')fresh[r.kind].push(copy(r.data));
  }
  fresh.events.sort((a,b)=>a.localeCompare(b,'ja'));db=fresh;viewMap=new Map(remoteMap);
@@ -91,7 +92,7 @@ async function change(fn){
  }finally{window.cloudSaving=false;$('dlg').classList.remove('sync-busy');if(cloudReady)$('appMain').inert=false;if(!$('dlg').open && cloudReady)refresh()}
 }
 function legacyBackup(){try{const raw=localStorage.getItem('tem-demo');if(!raw)return alert('このブラウザに旧端末データはありません。');download(raw,'terada-legacy-backup.json')}catch{alert('旧データを読み込めませんでした。')}}
-function cloudBackup(){if(cloudReady)download(JSON.stringify({events:db.events,customers:db.customers,engagements:db.engagements}), 'terada-cloud-backup.json')}
+function cloudBackup(){if(cloudReady)download(JSON.stringify({events:db.events,eventPeriods:db.eventPeriods||[],customers:db.customers,engagements:db.engagements}), 'terada-cloud-backup.json')}
 function importBackup(){
  if(!cloudReady||window.cloudSaving)return;
  const picker=document.createElement('input');picker.type='file';picker.accept='.json,application/json';
@@ -109,7 +110,7 @@ function importBackup(){
    if(!additions.length)return alert('追加できる新しいデータはありません。');
    if(additions.length>200)throw Error('200件以下に分けて取り込んでください。');
    if(!confirm(additions.length+'件を追加します。既存IDは上書きしません。名刺画像・未登録名刺は移行対象外です。実データは同期検証完了後に取り込んでください。続行しますか？'))return;
-   if(await change(()=>{for(const [,v] of additions){if(v.kind==='events')db.events.push(v.data.name);else db[v.kind].push(v.data)}}))alert('追加移行が完了しました。');
+   if(await change(()=>{for(const [,v] of additions){if(v.kind==='events'){db.events.push(v.data.name);if(validSharedPeriod(v.data))(db.eventPeriods||=[]).push({name:v.data.name,startDate:v.data.startDate,endDate:v.data.endDate})}else db[v.kind].push(v.data)}}))alert('追加移行が完了しました。');
   }catch(e){alert('移行できません：'+e.message)}
  };
  picker.click()
