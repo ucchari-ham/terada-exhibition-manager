@@ -120,22 +120,43 @@ function initCloud(){
  $('loginForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,b=$('loginButton');b.disabled=true;$('authStatus').textContent='ログイン中…';try{await auth.signInWithEmailAndPassword(f.elements.email.value.trim(),f.elements.password.value);f.reset()}catch{$('authStatus').textContent='ログインできません。メールアドレス、パスワードをご確認ください。'}finally{b.disabled=false}};
  const logout=async()=>{if(window.cloudSaving)return;if($('dlg').open&&!confirm('未保存の入力を破棄してログアウトしますか？'))return;await auth.signOut()};
  $('logoutButton').onclick=logout;$('gateLogout').onclick=logout;
- auth.onAuthStateChanged(user=>{
-  const seq=++session;stopMember?.();stopRecords?.();stopMember=stopRecords=null;gate(user?'社員権限を確認中…':'登録済みの社員アカウントでログインしてください。',user);
+ let waitTimer=null, retrying=false;
+ // Works with older cached index.html as well.
+ let retryButton=$('gateRetry');
+ if(!retryButton){retryButton=document.createElement('button');retryButton.id='gateRetry';retryButton.type='button';retryButton.className='muted-action';retryButton.textContent='接続を再試行';retryButton.hidden=true;$('gateLogout').before(retryButton)}
+ const clearWait=()=>{if(waitTimer!==null)clearTimeout(waitTimer);waitTimer=null};
+ function begin(user){
+  clearWait();const seq=++session;stopMember?.();stopRecords?.();stopMember=stopRecords=null;
+  gate(user?'社員権限を確認中…':'登録済みの社員アカウントでログインしてください。',user);retryButton.hidden=!user;
   if(!user)return;
+  let phase='社員権限';
+  function fail(message){if(seq!==session)return;clearWait();stopRecords?.();stopRecords=null;gate(message,user);retryButton.hidden=false}
+  waitTimer=setTimeout(()=>{if(seq===session&&!cloudReady){$('authStatus').textContent=phase+'の接続確認に時間がかかっています。通信環境を確認して「接続を再試行」を押してください。';retryButton.hidden=false}},12000);
   stopMember=fire.collection('members').doc(user.uid).onSnapshot({includeMetadataChanges:true},snap=>{
    if(seq!==session||snap.metadata.fromCache)return;
-   if(!snap.exists||snap.data().active!==true){stopRecords?.();stopRecords=null;gate('社員権限が未登録です。管理者へ連絡してください。',user);return}
+   if(!snap.exists||snap.data().active!==true){fail('社員権限が未登録です。管理者へ連絡してください。');return}
    if(stopRecords)return;
+   phase='共有データ';$('authStatus').textContent='社員権限を確認しました。共有データを取得中…';
    uid=user.uid;memberLabel=snap.data().name||user.email||'社員';
    stopRecords=fire.collection('records').onSnapshot({includeMetadataChanges:true},snapshot=>{
     if(seq!==session)return;
     if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites){online=false;if(cloudReady)status('接続確認中／未同期');return}
-    online=true;snapshot.forEach(doc=>mergeRemote(doc.id,doc.data()));
-    if(!cloudReady){db={...blank(),...readDrafts()};cloudReady=true;$('authGate').hidden=true;$('appMain').hidden=false;$('appMain').inert=false;page='ホーム';refresh();status('同期済み');handleScanRoute()}
-    else{refresh();status($('dlg').open?'同期済み（編集中の更新は閉じた後に反映）':'同期済み')}
-   },()=>{if(seq===session){stopRecords?.();stopRecords=null;gate('共有データにアクセスできません。Firestoreのルールを確認してください。',user)}});
-  },()=>{if(seq===session){stopRecords?.();stopRecords=null;gate('社員権限を確認できません。管理者へ連絡してください。',user)}});
- });
+    try{
+     online=true;snapshot.forEach(doc=>mergeRemote(doc.id,doc.data()));
+     if(!cloudReady){db={...blank(),...readDrafts()};cloudReady=true;page='ホーム';refresh();$('authGate').hidden=true;$('appMain').hidden=false;$('appMain').inert=false;clearWait();retryButton.hidden=true;status('同期済み');handleScanRoute()}
+     else{refresh();status($('dlg').open?'同期済み（編集中の更新は閉じた後に反映）':'同期済み')}
+    }catch(err){console.error('Application initialization/update failed',err);fail('共有データを表示できませんでした。接続を再試行してください。')}
+   },()=>fail('共有データにアクセスできません。通信環境・権限を確認してください。'));
+  },()=>fail('社員権限を確認できません。通信環境を確認し、再試行してください。'));
+ }
+ retryButton.onclick=async()=>{
+  if(retrying||cloudReady||window.cloudSaving||!auth.currentUser)return;
+  retrying=true;retryButton.disabled=true;clearWait();
+  const user=auth.currentUser,seq=++session;stopMember?.();stopRecords?.();stopMember=stopRecords=null;
+  $('authStatus').textContent='通信を再接続しています…';
+  try{await fire.disableNetwork();await fire.enableNetwork()}catch(err){console.warn('Reconnect failed',err)}
+  finally{retrying=false;retryButton.disabled=false;if(seq===session&&auth.currentUser?.uid===user.uid)begin(auth.currentUser)}
+ };
+ auth.onAuthStateChanged(begin,()=>{clearWait();gate('ログイン状態を確認できません。画面を再読み込みしてください。');retryButton.hidden=true});
 }
 initCloud();
